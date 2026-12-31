@@ -187,3 +187,53 @@ async def test_an_own_agent_may_look_with_commands(project):  # noqa: F811
     agent.gateway = gateway = ByConversation(ask, "Done.", helper=helper)
     await agent.run("check it", model=MODEL)
     assert "exit code 0" in gateway.helpers[1].messages[-1].content and not events.asked
+
+
+def test_the_ranked_map_puts_the_code_everything_leans_on_first(tmp_path):
+    (tmp_path / "core.py").write_text(
+        "def read_settings(path):\n    pass\n\ndef write_settings(path, data):\n    pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.py").write_text(
+        "from core import read_settings\n\ndef format_line(text):\n    return read_settings(text)\n",
+        encoding="utf-8",
+    )
+    for number in range(4):
+        (tmp_path / f"use{number}.py").write_text(
+            "from core import read_settings, write_settings\nfrom helper import format_line\n"
+            f"def task_{number}():\n    write_settings('a', read_settings('b'))\n",
+            encoding="utf-8",
+        )
+    (tmp_path / "test_core.py").write_text(
+        "from core import read_settings\n\ndef test_read():\n    read_settings('x')\n",
+        encoding="utf-8",
+    )
+    # A word of another language is no use of a Python name.
+    (tmp_path / "page.js").write_text("const format_line = 1\n", encoding="utf-8")
+    files = sorted(item.name for item in tmp_path.iterdir())
+    lines = CodeMap(tmp_path).ranked(files)
+    listed = [line for line in lines if not line.startswith(" ")]
+    assert listed == ["core.py", "helper.py"]  # Files nobody uses, and tests, are not listed.
+    assert lines[1:3] == ["  1: def read_settings(path)", "  4: def write_settings(path, data)"]
+    assert CodeMap(tmp_path).ranked(files, budget=80) == lines[:3]
+    assert CodeMap(tmp_path).ranked(["page.js"]) == []
+
+
+async def test_a_project_with_enough_code_starts_with_the_ranked_map(project):  # noqa: F811
+    small, gateway, _events = make(project, "Hi.")
+    await small.run("hello", model=MODEL)
+    assert "Code map" not in gateway.requests[0].system_prompt  # Two files: the list says enough.
+
+    (project / "core.py").write_text("def read_settings(path):\n    pass\n", encoding="utf-8")
+    for number in range(30):
+        (project / f"use{number}.py").write_text(
+            f"from core import read_settings\n\ndef task_{number}():\n    read_settings('a')\n",
+            encoding="utf-8",
+        )
+    big, gateway, _events = make(project, "Hi.")
+    await big.run("hello", model=MODEL)
+    prompt = gateway.requests[0].system_prompt
+    assert "Code map" in prompt and "core.py\n  1: def read_settings(path)" in prompt
+    narrow, gateway, _events = make(project, "Hi.", window=8_000)
+    await narrow.run("hello", model=MODEL)
+    assert "Code map" not in gateway.requests[0].system_prompt  # A small window keeps its room.

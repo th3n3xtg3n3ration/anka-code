@@ -162,6 +162,7 @@ def build_system_prompt(
     guidance: Sequence[Tuple[str, str]] = (),
     instructions: Optional[Instructions] = None,
     brief: str = "",
+    code_map: Sequence[str] = (),
 ) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
     parts = [SYSTEM_PROMPT]
@@ -176,6 +177,12 @@ def build_system_prompt(
     )
     if brief:  # A big project: its shape in a few lines, before the model answers about it.
         parts.append(f"Project shape\n{brief}")
+    if code_map:  # The code that the rest leans on, so the first answer starts in the right place.
+        parts.append(
+            "Code map\nThe files the rest of the code uses most, most used first, with their main "
+            "definitions as of the start of this conversation. Read a file before you change it.\n"
+            + "\n".join(code_map)
+        )
     if skills:
         listed = "\n".join(f"- {skill.name}: {skill.description}" for skill in skills.values())
         parts.append(

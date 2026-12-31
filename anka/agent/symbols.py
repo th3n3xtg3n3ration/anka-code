@@ -7,10 +7,10 @@ from __future__ import annotations
 import ast
 import functools
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.changes import is_test_file
 
@@ -20,6 +20,10 @@ MAX_USES = 60
 MAX_LISTED = 120
 HINT_LINES = 12
 HINT_CHARS = 1_200
+# The ranked map at the start of a conversation: about a thousand tokens.
+MAP_CHARS = 4_000
+MAP_SYMBOLS = 6  # Definitions shown for one file.
+MAP_OWNERS = 5  # A name defined in more files than this says nothing about any of them.
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
 # Words of a request, in any script, that a name can match.
 WORDS = re.compile(r"[^\W\d_]\w*")
@@ -207,6 +211,85 @@ class CodeMap:
             lines.append(f"  {symbol.line}: {symbol.signature}{used}")
         return lines
 
+    def ranked(self, files: Sequence[str], budget: int = MAP_CHARS) -> List[str]:
+        """The files that the rest of the code leans on most, each with its main definitions.
+
+        As in a repository map: a file that uses a name defined in another file points to it, and
+        the points are ranked like links between pages (PageRank), so a file many important files
+        use comes first. Tests count as users but are not listed. The lines stop at the budget.
+        """
+        known = self._load(files)
+        owners: Dict[str, Set[str]] = defaultdict(set)
+        for relative, item in known.items():
+            if is_test_file(relative):
+                continue
+            for symbol in item.symbols:
+                if symbol.depth == 0 and len(symbol.name) >= 3 and not symbol.name.startswith("_"):
+                    owners[symbol.name].add(relative)
+        names = {name for name, where in owners.items() if len(where) <= MAP_OWNERS}
+        # A plain word in most files of a language is the language's (or the package's), not a use;
+        # a name in parts, like read_settings, in most files is the code everything leans on.
+        sizes = Counter(_family(relative) for relative in known)
+        users = Counter(
+            (name, _family(relative))
+            for relative, item in known.items()
+            for name in item.words & names
+        )
+        common = {
+            name
+            for (name, family), count in users.items()
+            if sizes[family] >= 20 and count * 2 > sizes[family] and _weight(name) < 0.5
+        }
+        names -= common
+        links: Dict[str, Dict[str, float]] = defaultdict(dict)
+        used: Counter = Counter()
+        for relative, item in known.items():
+            family = _family(relative)
+            for name in item.words & names:
+                for owner in owners[name]:
+                    # A word of another language is a coincidence, not a use.
+                    if owner != relative and _family(owner) == family:
+                        links[relative][owner] = links[relative].get(owner, 0.0) + _weight(
+                            name
+                        ) / len(owners[name])
+                        used[name] += 1
+        nodes = sorted(known)
+        if not nodes or not links:
+            return []
+        rank = dict.fromkeys(nodes, 1 / len(nodes))
+        weight = {relative: sum(targets.values()) for relative, targets in links.items()}
+        for _round in range(30):
+            spread = sum(rank[node] for node in nodes if not weight.get(node))
+            fresh = dict.fromkeys(nodes, (0.15 + 0.85 * spread) / len(nodes))
+            for relative, targets in links.items():
+                for owner, share in targets.items():
+                    fresh[owner] += 0.85 * rank[relative] * share / weight[relative]
+            rank = fresh
+        pointed = {owner for targets in links.values() for owner in targets}
+        lines: List[str] = []
+        size = 0
+        for relative in sorted(nodes, key=lambda node: (-rank[node], node)):
+            if relative not in pointed or is_test_file(relative):
+                continue
+            item = known[relative]
+            shown = sorted(
+                (symbol for symbol in item.symbols if symbol.depth == 0 and symbol.name in names),
+                key=lambda symbol: (-used[symbol.name], symbol.line),
+            )[:MAP_SYMBOLS]
+            block = [
+                relative,
+                *(
+                    f"  {symbol.line}: {symbol.signature[:100]}"
+                    for symbol in sorted(shown, key=lambda symbol: symbol.line)
+                ),
+            ]
+            cost = sum(len(line) + 1 for line in block)
+            if size + cost > budget:
+                break
+            lines.extend(block)
+            size += cost
+        return lines
+
     def request_hints(self, request: str, files: Sequence[str]) -> List[str]:
         """Return "path:line: signature" for definitions whose names the request uses, best first.
 
@@ -240,6 +323,23 @@ class CodeMap:
             lines.append(line)
             size += len(line)
         return lines
+
+
+def _family(relative: str) -> str:
+    """Files whose names can refer to each other: JavaScript and TypeScript are one family."""
+    suffix = PurePosixPath(relative).suffix
+    return {".ts": ".js", ".tsx": ".js", ".jsx": ".js", ".mjs": ".js", ".cjs": ".js"}.get(
+        suffix, suffix
+    )
+
+
+def _weight(name: str) -> float:
+    """A long name in parts (read_config, CodeMap) means one thing; a plain word (place) may not."""
+    if len(name) >= 8 and ("_" in name or NAME_PARTS.search(name)):
+        return 1.0
+    if "_" in name or NAME_PARTS.search(name):
+        return 0.5
+    return 0.1
 
 
 @functools.lru_cache(maxsize=65_536)

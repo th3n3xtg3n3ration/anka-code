@@ -15,7 +15,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from anka.agent import answer_page, examples, hidden, mcp_skills, project_brief, styles, talk
@@ -87,6 +87,7 @@ from anka.agent.subagents import (
     started_note,
     write_tools,
 )
+from anka.agent.symbols import CODE
 from anka.agent.tools import (
     KEPT_PREFIX,
     READ_ONLY_MODES,
@@ -128,6 +129,9 @@ from anka.protocols.messages import AnkaMessage, MessageRole
 from anka.workspace_index import WorkspaceIndex
 
 MAX_STEPS = 80
+# Below this many code files the list of files says enough; above it, a ranked code map helps.
+MIN_MAPPED_CODE = 30
+MAP_WINDOW = 32_000  # Tokens of a window below which the map is left out.
 logger = logging.getLogger("anka.agent.engine")
 
 MAX_OUTPUT_TOKENS = 8_192
@@ -442,6 +446,7 @@ class Agent:
         self.system_prompt = ""
         # Walked once for the conversation: the prompt then starts the same for each request.
         self._brief: Optional[str] = None
+        self._ranked: Optional[List[str]] = None
         self.context_tokens = 0
         self.compactions: List[Compaction] = []
         self._full_again = False
@@ -536,6 +541,7 @@ class Agent:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
         self._unfinished = None
         self._brief = None  # A new conversation walks the project again, once.
+        self._ranked = None
         self.points = []
         self.compactions: List[Compaction] = []
         self._full_again = False
@@ -2591,6 +2597,20 @@ class Agent:
             )
         return self._brief
 
+    def _code_map(self) -> List[str]:
+        """The ranked map of the code, once per conversation; a small project needs none."""
+        if self._ranked is None:
+            files = self.toolbox._mapped()
+            code = [item for item in files if PurePosixPath(item).suffix in CODE]
+            # A small window keeps its room for the work.
+            roomy = not self.window_tokens or self.window_tokens >= MAP_WINDOW
+            self._ranked = (
+                self.toolbox.code_map.ranked(files)
+                if roomy and len(code) >= MIN_MAPPED_CODE
+                else []
+            )
+        return self._ranked
+
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path, self.toolbox.server_skills)
@@ -2615,6 +2635,7 @@ class Agent:
             guidance=guidance,
             instructions=self.toolbox.instructions,
             brief=self._project_brief(),
+            code_map=self._code_map(),
         )
         self.toolbox.tell_about_instructions()
         if self.instructions:
