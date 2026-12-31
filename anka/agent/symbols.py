@@ -162,6 +162,8 @@ class CodeMap:
         self._keep = keep
         self._read_kept = not keep  # Read once, at the first look.
         self._changed = False
+        # How much the rest of the code leans on each file, once ranked() has run.
+        self.importance: Dict[str, float] = {}
 
     def _load(self, files: Sequence[str]) -> Dict[str, _File]:
         if not self._read_kept:
@@ -339,6 +341,7 @@ class CodeMap:
                 for owner, share in targets.items():
                     fresh[owner] += 0.85 * rank[relative] * share / weight[relative]
             rank = fresh
+        self.importance = rank  # Breaks ties between hints for a request; see request_hints.
         pointed = {owner for targets in links.values() for owner in targets}
         lines: List[str] = []
         size = 0
@@ -368,7 +371,8 @@ class CodeMap:
         """Return "path:line: signature" for definitions whose names the request uses, best first.
 
         An exact name ranks first, then a word of a name, then a top-level definition in a file
-        named like a word. Common words name nothing and are left out.
+        named like a word; among equals, the code the rest of the project uses most, and tests
+        last. Common words name nothing and are left out.
         """
         words = {word.casefold() for word in WORDS.findall(request)}
         words = {word for word in words if len(word) >= 3 and word not in COMMON_WORDS}
@@ -387,7 +391,9 @@ class CodeMap:
                 else:
                     continue
                 line = f"{relative}:{symbol.line}: {symbol.signature}"
-                found.append((-score, relative, symbol.line, line))
+                # Among equals, the code that the rest leans on comes first, tests last.
+                weight = -1.0 if is_test_file(relative) else self.importance.get(relative, 0.0)
+                found.append((-score, -weight, relative, symbol.line, line))
         found.sort()
         lines: List[str] = []
         size = 0

@@ -280,3 +280,26 @@ def test_what_was_read_is_kept_for_the_next_run_and_a_changed_file_is_read_again
     other.mkdir()
     CodeMap(other).save()
     assert not symbols.kept_path(other).exists()
+
+
+def test_among_equal_hints_the_code_the_project_leans_on_comes_first(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    files = {
+        "a_side.py": "def load_cart(x):\n    pass\n",
+        "z_core.py": "def load_cart(x):\n    pass\ndef price_of(cart):\n    pass\n",
+        "tests/test_cart.py": "def load_cart():\n    price_of(1)\n",
+    }
+    files |= {f"use_{n}.py": "from z_core import price_of\nprice_of(1)\n" for n in range(3)}
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    code = CodeMap(root)
+    assert code.request_hints("fix load_cart", list(files))[0].startswith("a_side.py")
+    code.ranked(list(files))
+    hints = code.request_hints("fix load_cart", list(files))
+    assert [line.split(":")[0] for line in hints] == [
+        "z_core.py",
+        "a_side.py",
+        "tests/test_cart.py",
+    ]
