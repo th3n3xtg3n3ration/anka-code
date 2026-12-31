@@ -119,7 +119,8 @@
   // A wide window shows three parts side by side: the conversations at the left, the work in the
   // middle, and an open sheet (changes, the browser, plugins, settings) as a panel at the right.
   // A narrow window, and the second copy of a split, keep the one column with everything over it.
-  const WIDE = window.matchMedia('(min-width: 1100px)')
+  // A host without matchMedia (a test runner) is a narrow window.
+  const WIDE = window.matchMedia ? window.matchMedia('(min-width: 1100px)') : { matches: false, addEventListener() {} }
   const docked = () => !inPane && WIDE.matches
   // A wide window keeps the list at the left, with the look, settings and usage at its foot,
   // and the views of the "…" menu as tabs over the right column.
@@ -140,7 +141,14 @@
     POP_BACK.more = wide ? 'side-settings' : 'more-button'
     const brand = $('side-brand')
     brand.hidden = !wide
-    if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
+    if (wide && !brand.childNodes.length) {
+      brand.append(
+        node('span', { class: 'side-mark' },
+          mascot(),
+        ),
+        node('span', { text: document.title || 'Anka' }),
+      )
+    }
     if (wide && !state.sheet) state.sheet = 'sessions'
     renderBoard()
     renderPill()
@@ -157,7 +165,7 @@
     'cloud-item': 'M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z',
   }
   const tabIcon = (path) => {
-    const ns = 'http://www.w3.org/2000/svg'
+    const ns = $('mascot').content.firstElementChild.namespaceURI
     const svg = document.createElementNS(ns, 'svg')
     for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(key, value)
     const line = document.createElementNS(ns, 'path')
@@ -1120,7 +1128,10 @@
     }
     // A finished plan waits for the go: the same message as typing "go" in the box.
     if (log && log.planReady && !log.running && id) {
-      items.push(node('div', { class: 'plan-go' }, node('button', { type: 'button', class: 'btn', onclick: () => sendText('go') }, t('plan_go'))))
+      // Or, in one press, leave Plan for Automatic and carry it out without a question per change.
+      items.push(node('div', { class: 'plan-go' },
+        node('button', { type: 'button', class: 'btn primary', onclick: async () => { await setMode('auto'); sendText('go') } }, t('plan_go_auto')),
+        node('button', { type: 'button', class: 'btn', onclick: () => sendText('go') }, t('plan_go'))))
     }
     if (!items.length) {
       // A new job says what it is for and nothing more; planning is one click away.
@@ -3365,7 +3376,7 @@
     $('mode-seg').replaceChildren(...['plan', 'ask', 'auto'].map((value) => node('button', {
       type: 'button', role: 'radio', class: 'seg', 'aria-checked': String(value === mode), 'data-mode': value,
       title: MODE_WORDS[value]().line, onclick: () => value !== modeNow() && setMode(value),
-    }, t(`mode_seg_${value}`))))
+    }, { plan: t('mode_seg_plan'), ask: t('mode_seg_ask'), auto: t('mode_seg_auto') }[value])))
     const model = $('model-button')
     model.replaceChildren(
       node('span', { class: 'name', text: name }),
@@ -4560,9 +4571,12 @@
   }
   const fileBar = (added, removed, most) => {
     const width = (count) => `${Math.max(count ? 3 : 0, Math.round((count / Math.max(most, 1)) * 64))}px`
-    return node('span', { class: 'ov-bar', 'aria-hidden': 'true' },
-      node('span', { class: 'ov-add', style: `width:${width(added)}` }),
-      node('span', { class: 'ov-del', style: `width:${width(removed)}` }))
+    // Widths go through the style object: the page's policy refuses a style attribute.
+    const add = node('span', { class: 'ov-add' })
+    const del = node('span', { class: 'ov-del' })
+    add.style.width = width(added)
+    del.style.width = width(removed)
+    return node('span', { class: 'ov-bar', 'aria-hidden': 'true' }, add, del)
   }
   const overview = () => {
     const changes = project(currentRoot()).changes || {}

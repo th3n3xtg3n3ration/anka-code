@@ -1739,6 +1739,7 @@ TURKISH: Dict[str, str] = {
     "Nothing changed yet, and no agent is running.": "Henüz bir şey değişmedi, çalışan ajan da yok.",
     "See all changes": "Bütün değişiklikleri gör",
     "Ask first": "Sor",
+    "Carry out automatically": "Otomatik uygula",
     "Automatic": "Otomatik",
     "That commit is no longer the newest one, so it can't be taken back here": "O commit artık en yenisi değil, buradan geri alınamaz",
     "Other views": "Diğer görünümler",

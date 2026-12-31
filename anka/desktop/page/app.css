@@ -1217,3 +1217,8 @@ code, pre { font-family: var(--mono); }
 .mode-seg .seg:hover { color: var(--ink); }
 .mode-seg .seg[aria-checked="true"] { background: var(--box); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(27, 21, 24, 0.12); }
 .mode-seg .seg[data-mode="auto"][aria-checked="true"] { color: var(--warn); }
+.side-mark { display: inline-flex; }
+.side-mark svg { width: 22px; height: auto; }
+.views-toggle svg, .sheet-back svg { width: 16px; height: 16px; display: block; margin: auto; }
+
+.plan-go { display: flex; gap: 8px; flex-wrap: wrap; }

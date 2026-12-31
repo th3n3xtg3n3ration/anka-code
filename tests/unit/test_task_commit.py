@@ -181,3 +181,32 @@ def test_the_checks_the_person_keeps_for_commits_run_and_can_stop_it(repo):
     with pytest.raises(ValueError, match="a key is in a.txt"):
         task_commit.commit(store, "3", True, task_commit.proposal(store, "3"))
     assert _git(repo, "rev-parse", "HEAD") == before
+
+
+def test_undo_takes_back_the_newest_commit_and_keeps_the_changes(repo):
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    store = Store(repo)
+    short = task_commit.commit(store, "3", True, task_commit.proposal(store, "3"))
+    task_commit.uncommit(store, "3", short)
+    assert _git(repo, "log", "-1", "--format=%s").strip() == "base"
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "x\n"
+    assert "a.txt" in _git(repo, "status", "--porcelain")
+
+
+def test_undo_is_refused_once_another_commit_came_after(repo):
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    store = Store(repo)
+    short = task_commit.commit(store, "3", True, task_commit.proposal(store, "3"))
+    (repo / "b.txt").write_text("y\n", encoding="utf-8")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "later work")
+    with pytest.raises(ValueError, match="no longer the newest"):
+        task_commit.uncommit(store, "3", short)
+    assert _git(repo, "log", "-1", "--format=%s").strip() == "later work"
+
+
+def test_undo_is_refused_for_a_newest_commit_that_is_not_the_task(repo):
+    head = _git(repo, "rev-parse", "--short", "HEAD").strip()
+    with pytest.raises(ValueError, match="no longer the newest"):
+        task_commit.uncommit(Store(repo), "3", head)
+    assert _git(repo, "log", "-1", "--format=%s").strip() == "base"
