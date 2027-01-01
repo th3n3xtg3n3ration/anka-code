@@ -350,3 +350,31 @@ def test_code_is_found_by_what_it_does_by_words_or_by_a_local_model(tmp_path):
         "discount", list(files), embed=broken, vectors=Vectors(root, "x")
     )
     assert not meaning and fallback[0].startswith("shop/discounts.py")
+
+
+def test_a_turkish_request_finds_code_named_in_english(tmp_path):
+    from anka.agent.turkish_words import english_words
+
+    assert {"discount", "code", "check"} <= english_words("İndirim kodları nerede denetleniyor")
+    assert "change" in english_words("son değişikliği geri al")  # k becomes ğ before an ending.
+    assert english_words("indirimleri indir") == {"discount", "coupon", "download"}
+    assert "calculate" not in english_words("toplamı hesapla", acts=False)
+    assert "account" not in english_words("toplamı hesapla")  # hesapla is an act, not hesap.
+    assert english_words("kitabı okuyalım dedi", acts=False) == set()
+
+    root = tmp_path / "shop"
+    root.mkdir()
+    files = {
+        "discounts.py": "def apply_code(cart, code):\n    pass\n",
+        "cart.py": "def total(items):\n    pass\n",
+        "texts.py": 'TURKISH = {"Discount": "İndirim kodu nerede denetleniyor"}\n',
+    }
+    for name, text in files.items():
+        (root / name).write_text(text, encoding="utf-8")
+    code = CodeMap(root)
+    lines, _meaning = code.about("indirim kodu nerede denetleniyor", list(files))
+    assert lines[0].startswith("discounts.py:1: def apply_code")
+    # The Turkish words themselves do not find the project's own Turkish texts first.
+    assert not lines[0].startswith("texts.py")
+    hints = code.request_hints("sepetin toplamını düzelt", list(files))
+    assert hints and hints[0].startswith("cart.py:1: def total")

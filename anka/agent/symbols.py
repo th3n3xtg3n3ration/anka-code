@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Pattern, Sequence, Set, Tuple
 
+from anka.agent.turkish_words import english_words, fold, turkish_only
 from anka.execution.changes import is_test_file
 from anka.workspace import atomic_write, config_root
 
@@ -387,7 +388,11 @@ class CodeMap:
         Words count by how rare they are in the project; a word of the description that is in
         a definition's name or path counts most, one only in its file counts a little.
         """
-        wanted = {_stem(word.casefold()) for word in WORDS.findall(words)}
+        turkish = turkish_only(words)  # Said in Turkish, looked for in English.
+        wanted = {
+            _stem(word.casefold()) for word in WORDS.findall(words) if fold(word) not in turkish
+        }
+        wanted |= {_stem(word) for word in english_words(words)}
         wanted = {word for word in wanted if len(word) >= 3 and word not in COMMON_WORDS}
         known = self._load(files)
         chunks: List[Tuple[str, Symbol, str]] = [
@@ -470,6 +475,7 @@ class CodeMap:
         last. Common words name nothing and are left out.
         """
         words = {word.casefold() for word in WORDS.findall(request)}
+        words |= english_words(request, acts=False)  # A Turkish request, code named in English.
         words = {word for word in words if len(word) >= 3 and word not in COMMON_WORDS}
         if not words:
             return []
