@@ -239,6 +239,31 @@ def test_the_proof_card_only_states_what_was_recorded():
     assert bare["changed_tests"]["text"].endswith("not checked")
 
 
+def _added(path, *texts):
+    lines = [{"kind": "+", "new": number, "text": text} for number, text in enumerate(texts, 1)]
+    return {"path": path, "state": "ok", "hunks": [{"lines": lines}]}
+
+
+def test_the_proof_card_reads_the_new_lines_for_security_problems_without_showing_them():
+    key = "sk-" + "a" * 24
+    risky = _added(
+        "app.py", "import subprocess", f'TOKEN = "{key}"', "requests.get(u, verify=False)"
+    )
+    items = {i["key"]: i for i in review.proof_card([], [], {"files": [risky]})["items"]}
+    found = items["security"]
+    assert found["state"] == "warning"
+    assert "app.py:2 (a key written in the file)" in found["text"]
+    assert "app.py:3 (the certificate check turned off)" in found["text"]
+    assert key not in found["text"]  # The place and what it is; never the key itself.
+    clean = {"files": [_added("app.py", "total = sum(items)")]}
+    items = {i["key"]: i for i in review.proof_card([], [], clean)["items"]}
+    assert items["security"]["state"] == "ok"
+    # A removed line is not the task's code, and a change with no text lines says nothing.
+    removed = {"path": "app.py", "hunks": [{"lines": [{"kind": "-", "text": "verify=False"}]}]}
+    for change in ({"files": [removed]}, {"files": [{"path": "logo.png", "state": "binary"}]}):
+        assert "security" not in {i["key"] for i in review.proof_card([], [], change)["items"]}
+
+
 def test_a_repaired_test_run_counts_by_its_last_run():
     steps = [
         {"subject": "python -m pytest -q", "state": "failed"},

@@ -4696,5 +4696,16 @@
   "With Ollama: nothing leaves this computer.": "С Ollama: ничто не покидает этот компьютер.",
   "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "Установи Ollama с ollama.com и открой его. В терминале выполни: ollama pull qwen3:4b. Затем проверь снова.",
   "No model on this computer yet.": "На этом компьютере пока нет модели.",
-  "Anka has your answer. You can close this page.": "Anka получил ответ. Эту страницу можно закрыть."
+  "Anka has your answer. You can close this page.": "Anka получил ответ. Эту страницу можно закрыть.",
+  "a command built from text": "команда, собранная из текста",
+  "SQL built from text": "SQL, собранный из текста",
+  "HTML built from text": "HTML, собранный из текста",
+  "unsafe loading of data": "небезопасная загрузка данных",
+  "the certificate check turned off": "отключённая проверка сертификата",
+  "a weak random value for a secret": "слабое случайное значение для секрета",
+  "a key written in the file": "ключ, записанный в файле",
+  "a file path taken from input": "путь к файлу из входных данных",
+  "permissions open to everyone": "права, открытые для всех",
+  "Look at these new lines: {places}": "Посмотри на эти новые строки: {places}",
+  "No known security problem in the new lines": "В новых строках нет известных проблем безопасности"
 }

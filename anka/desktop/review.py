@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from anka import scan
 from anka.agent.choices import from_dicts
 from anka.cli.language import t
 from anka.conversation.session import SESSION_ID
@@ -232,6 +233,10 @@ def proof_card(
         else:
             items.append(_item("changed_tests", OK, t("No test file was changed")))
 
+    security = _security_item(changed)
+    if security:  # Said only when the task changed code; the new lines are what it wrote.
+        items.append(security)
+
     cost = found.get("cost")
     if cost:
         amount = float(cost.get("cost_usd", 0.0))
@@ -246,6 +251,48 @@ def proof_card(
         if isinstance(item, dict)
     ]
     return {"items": items, "command": last, "choices": [c.shown() for c in from_dicts(decided)]}
+
+
+# What each rule of the security scan found, in plain words; the line itself is not shown, since
+# it can hold a key.
+SECURITY_WORDS = {
+    "shell_string": "a command built from text",
+    "sql_string": "SQL built from text",
+    "html_string": "HTML built from text",
+    "unsafe_deserialize": "unsafe loading of data",
+    "certificate_check_off": "the certificate check turned off",
+    "weak_random_secret": "a weak random value for a secret",
+    "key_in_file": "a key written in the file",
+    "path_from_input": "a file path taken from input",
+    "open_permissions": "permissions open to everyone",
+}
+MAX_SECURITY_PLACES = 3
+
+
+def _security_item(changed: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The lines the task added, read by the project scan's rules; nothing is run."""
+    if not changed:
+        return None
+    places: List[str] = []
+    looked = False
+    for entry in changed.get("files") or []:
+        path = str(entry.get("path") or "")
+        for hunk in entry.get("hunks") or []:
+            for line in hunk.get("lines") or []:
+                if line.get("kind") != "+" or not isinstance(line.get("text"), str):
+                    continue
+                looked = True
+                for finding in scan.scan_text(path, line["text"]):
+                    words = t(SECURITY_WORDS.get(finding.rule, finding.rule))
+                    places.append(f"{path}:{line.get('new')} ({words})")
+    if places:
+        shown = ", ".join(places[:MAX_SECURITY_PLACES])
+        if len(places) > MAX_SECURITY_PLACES:
+            shown += f" +{len(places) - MAX_SECURITY_PLACES}"
+        return _item("security", WARNING, t("Look at these new lines: {places}", places=shown))
+    if looked:
+        return _item("security", OK, t("No known security problem in the new lines"))
+    return None
 
 
 def _site_item(site: Dict[str, Any]) -> Dict[str, Any]:

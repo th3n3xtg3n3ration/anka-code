@@ -4696,5 +4696,16 @@
   "With Ollama: nothing leaves this computer.": "Ollama なら、何もこのコンピューターの外に出ません。",
   "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "ollama.com から Ollama をインストールして開きます。ターミナルで ollama pull qwen3:4b を実行し、もう一度確認してください。",
   "No model on this computer yet.": "このコンピューターにはまだモデルがありません。",
-  "Anka has your answer. You can close this page.": "Anka が応答を受け取りました。このページは閉じてかまいません。"
+  "Anka has your answer. You can close this page.": "Anka が応答を受け取りました。このページは閉じてかまいません。",
+  "a command built from text": "テキストから組み立てたコマンド",
+  "SQL built from text": "テキストから組み立てた SQL",
+  "HTML built from text": "テキストから組み立てた HTML",
+  "unsafe loading of data": "安全でないデータの読み込み",
+  "the certificate check turned off": "証明書の確認がオフ",
+  "a weak random value for a secret": "秘密に使う弱い乱数",
+  "a key written in the file": "ファイルに書かれたキー",
+  "a file path taken from input": "入力から取ったファイルパス",
+  "permissions open to everyone": "全員に開いた権限",
+  "Look at these new lines: {places}": "これらの新しい行を確認してください：{places}",
+  "No known security problem in the new lines": "新しい行に既知のセキュリティ問題はありません"
 }

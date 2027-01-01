@@ -5159,6 +5159,17 @@ TURKISH: Dict[str, str] = {
     "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "ollama.com adresinden Ollama'yı kur ve aç. Bir terminalde şunu çalıştır: ollama pull qwen3:4b. Sonra yeniden bak.",
     "No model on this computer yet.": "Bu bilgisayarda henüz model yok.",
     "Anka has your answer. You can close this page.": "Anka yanıtını aldı. Bu sayfayı kapatabilirsin.",
+    "a command built from text": "metinden kurulan komut",
+    "SQL built from text": "metinden kurulan SQL",
+    "HTML built from text": "metinden kurulan HTML",
+    "unsafe loading of data": "güvensiz veri yükleme",
+    "the certificate check turned off": "sertifika denetimi kapalı",
+    "a weak random value for a secret": "gizli değer için zayıf rastgele",
+    "a key written in the file": "dosyaya yazılmış anahtar",
+    "a file path taken from input": "girdiden alınan dosya yolu",
+    "permissions open to everyone": "herkese açık izinler",
+    "Look at these new lines: {places}": "Şu yeni satırlara bak: {places}",
+    "No known security problem in the new lines": "Yeni satırlarda bilinen bir güvenlik sorunu yok",
 }
 
 

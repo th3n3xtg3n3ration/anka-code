@@ -4696,5 +4696,16 @@
   "With Ollama: nothing leaves this computer.": "使用 Ollama：任何内容都不会离开这台电脑。",
   "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "从 ollama.com 安装 Ollama 并打开它。在终端中运行：ollama pull qwen3:4b。然后再检查一次。",
   "No model on this computer yet.": "这台电脑上还没有模型。",
-  "Anka has your answer. You can close this page.": "Anka 已收到你的回答。你可以关闭此页面。"
+  "Anka has your answer. You can close this page.": "Anka 已收到你的回答。你可以关闭此页面。",
+  "a command built from text": "由文本拼成的命令",
+  "SQL built from text": "由文本拼成的 SQL",
+  "HTML built from text": "由文本拼成的 HTML",
+  "unsafe loading of data": "不安全的数据加载",
+  "the certificate check turned off": "证书检查已关闭",
+  "a weak random value for a secret": "用于机密的弱随机值",
+  "a key written in the file": "写在文件里的密钥",
+  "a file path taken from input": "取自输入的文件路径",
+  "permissions open to everyone": "对所有人开放的权限",
+  "Look at these new lines: {places}": "请看这些新行：{places}",
+  "No known security problem in the new lines": "新行中没有已知的安全问题"
 }

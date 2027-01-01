@@ -4696,5 +4696,16 @@
   "With Ollama: nothing leaves this computer.": "Mit Ollama: nichts verlässt diesen Computer.",
   "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "Installiere Ollama von ollama.com und öffne es. Führe in einem Terminal aus: ollama pull qwen3:4b. Dann sieh noch einmal nach.",
   "No model on this computer yet.": "Noch kein Modell auf diesem Computer.",
-  "Anka has your answer. You can close this page.": "Anka hat deine Antwort. Du kannst diese Seite schließen."
+  "Anka has your answer. You can close this page.": "Anka hat deine Antwort. Du kannst diese Seite schließen.",
+  "a command built from text": "ein aus Text gebauter Befehl",
+  "SQL built from text": "aus Text gebautes SQL",
+  "HTML built from text": "aus Text gebautes HTML",
+  "unsafe loading of data": "unsicheres Laden von Daten",
+  "the certificate check turned off": "die Zertifikatsprüfung ausgeschaltet",
+  "a weak random value for a secret": "ein schwacher Zufallswert für ein Geheimnis",
+  "a key written in the file": "ein in die Datei geschriebener Schlüssel",
+  "a file path taken from input": "ein aus der Eingabe übernommener Dateipfad",
+  "permissions open to everyone": "Rechte für alle offen",
+  "Look at these new lines: {places}": "Sieh dir diese neuen Zeilen an: {places}",
+  "No known security problem in the new lines": "Kein bekanntes Sicherheitsproblem in den neuen Zeilen"
 }

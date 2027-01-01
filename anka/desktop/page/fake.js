@@ -421,6 +421,7 @@
               { key: 'old_code', state: 'warning', text: 'The changed tests also pass without the change' },
               { key: 'untested', state: 'warning', text: 'No test runs these new lines: shop/cart.py:17-19' },
               { key: 'changed_tests', state: 'ok', text: 'No test file was changed' },
+              { key: 'security', state: 'ok', text: 'No known security problem in the new lines' },
               { key: 'site_check', state: 'warning', text: 'Site checked: 2 pages, 6 buttons, 1 problem', picture_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABFElEQVR4nO3RwQnDQBDAwKvJ73un/wJcRQh5p4qwPjGgAgSz9n4p3Bo/0F8DHA9wPMDxAMcDHA9wPMDxAMcDHA9wPMDxAMdb389b4QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHGwO+99VrnBMwYMCAAQMG/JQAAwYMGDBgwIDPb5wTMGDAgAEDBvyUAAMGDBgwYMCAz2+cEzBgwIB1UIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY73A7BzEwQ8RN+LAAAAAElFTkSuQmCC' },
               { key: 'cost', state: 'info', text: 'Cost of the task: $0.0123' },
             ],

@@ -4696,5 +4696,16 @@
   "With Ollama: nothing leaves this computer.": "Ollama 사용 시: 아무것도 이 컴퓨터 밖으로 나가지 않습니다.",
   "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "ollama.com에서 Ollama를 설치하고 여세요. 터미널에서 ollama pull qwen3:4b를 실행한 뒤 다시 확인하세요.",
   "No model on this computer yet.": "이 컴퓨터에 아직 모델이 없습니다.",
-  "Anka has your answer. You can close this page.": "Anka가 답을 받았습니다. 이 페이지를 닫아도 됩니다."
+  "Anka has your answer. You can close this page.": "Anka가 답을 받았습니다. 이 페이지를 닫아도 됩니다.",
+  "a command built from text": "텍스트로 만든 명령",
+  "SQL built from text": "텍스트로 만든 SQL",
+  "HTML built from text": "텍스트로 만든 HTML",
+  "unsafe loading of data": "안전하지 않은 데이터 불러오기",
+  "the certificate check turned off": "꺼진 인증서 확인",
+  "a weak random value for a secret": "비밀에 쓰인 약한 난수",
+  "a key written in the file": "파일에 적힌 키",
+  "a file path taken from input": "입력에서 가져온 파일 경로",
+  "permissions open to everyone": "모두에게 열린 권한",
+  "Look at these new lines: {places}": "이 새 줄들을 확인하세요: {places}",
+  "No known security problem in the new lines": "새 줄에 알려진 보안 문제가 없습니다"
 }
