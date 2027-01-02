@@ -378,3 +378,32 @@ def test_a_turkish_request_finds_code_named_in_english(tmp_path):
     assert not lines[0].startswith("texts.py")
     hints = code.request_hints("sepetin toplamını düzelt", list(files))
     assert hints and hints[0].startswith("cart.py:1: def total")
+
+
+def test_the_ranking_is_kept_and_made_again_only_when_a_file_changed(tmp_path, monkeypatch):
+    import os
+
+    from anka.agent import symbols
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "core.py").write_text("def read_settings(path):\n    pass\n", encoding="utf-8")
+    (root / "app.py").write_text("def main():\n    read_settings(1)\n", encoding="utf-8")
+    files = ["core.py", "app.py"]
+    first = CodeMap(root, keep=True)
+    lines = first.ranked(files)
+    assert lines[0] == "core.py" and first.importance["core.py"] > first.importance["app.py"]
+    first.save()
+
+    made = []
+    real = CodeMap._rank
+    monkeypatch.setattr(CodeMap, "_rank", lambda self, *a: made.append(1) or real(self, *a))
+    second = CodeMap(root, keep=True)
+    assert second.ranked(files) == lines and made == []  # Kept from the last run.
+    assert second.importance == first.importance
+
+    (root / "app.py").write_text("def main():\n    pass\n", encoding="utf-8")
+    os.utime(root / "app.py", ns=(1, 1))
+    third = CodeMap(root, keep=True)
+    assert third.ranked(files) == [] and made == [1]  # Nothing uses core.py any more.
+    assert symbols.kept_path(root).is_file()

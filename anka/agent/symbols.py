@@ -135,16 +135,16 @@ def kept_path(root: Path) -> Path:
     return config_root() / "code_maps" / f"{digest}.json"
 
 
-def _read_kept(path: Path) -> Dict[str, _File]:
-    """The kept files of a code map; anything that is not as written here is left out."""
+def _read_kept(path: Path) -> Tuple[Dict[str, _File], Dict[str, Any]]:
+    """The kept files of a code map and its last ranking; what is not as written here is left out."""
     try:
         if path.stat().st_size > MAX_KEPT_BYTES:
-            return {}
+            return {}, {}
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return {}, {}
     if not isinstance(data, dict) or data.get("version") != KEPT_VERSION:
-        return {}
+        return {}, {}
     found: Dict[str, _File] = {}
     for relative, entry in (data.get("files") or {}).items():
         try:
@@ -157,7 +157,16 @@ def _read_kept(path: Path) -> Dict[str, _File]:
         except (KeyError, TypeError, ValueError, IndexError, AttributeError):
             continue
         found[str(relative)] = _File(stamp, symbols, words)
-    return found
+    ranked = data.get("ranked")
+    try:
+        ranked = {
+            "key": str(ranked["key"]),
+            "lines": [str(line) for line in ranked["lines"]],
+            "importance": {str(k): float(v) for k, v in ranked["importance"].items()},
+        }
+    except (KeyError, TypeError, ValueError, AttributeError):
+        ranked = {}
+    return found, ranked
 
 
 class CodeMap:
@@ -171,11 +180,15 @@ class CodeMap:
         self._changed = False
         # How much the rest of the code leans on each file, once ranked() has run.
         self.importance: Dict[str, float] = {}
+        # The last ranking and the files it was made from: unchanged files rank the same.
+        self._ranked: Dict[str, Any] = {}
 
     def _load(self, files: Sequence[str]) -> Dict[str, _File]:
         if not self._read_kept:
             self._read_kept = True
-            self._files = {**_read_kept(kept_path(self.root_path)), **self._files}
+            kept, ranked = _read_kept(kept_path(self.root_path))
+            self._files = {**kept, **self._files}
+            self._ranked = self._ranked or ranked
         known = {}
         for relative in files:
             if PurePosixPath(relative).suffix not in CODE or len(known) >= MAX_FILES:
@@ -214,7 +227,8 @@ class CodeMap:
             }
             for relative, item in self._files.items()
         }
-        data = json.dumps({"version": KEPT_VERSION, "files": files}, separators=(",", ":"))
+        kept = {"version": KEPT_VERSION, "files": files, "ranked": self._ranked}
+        data = json.dumps(kept, separators=(",", ":"))
         if len(data) > MAX_KEPT_BYTES:
             return
         target = kept_path(self.root_path)
@@ -302,6 +316,19 @@ class CodeMap:
         use comes first. Tests count as users but are not listed. The lines stop at the budget.
         """
         known = self._load(files)
+        key = hashlib.sha256(
+            json.dumps([budget, sorted((rel, item.stamp) for rel, item in known.items())]).encode()
+        ).hexdigest()
+        if self._ranked.get("key") == key:
+            self.importance = dict(self._ranked["importance"])
+            return list(self._ranked["lines"])
+        lines = self._rank(known, budget)
+        self._ranked = {"key": key, "lines": lines, "importance": dict(self.importance)}
+        self._changed = True  # The ranking is kept with the files.
+        return lines
+
+    def _rank(self, known: Dict[str, _File], budget: int) -> List[str]:
+        self.importance = {}
         owners: Dict[str, Set[str]] = defaultdict(set)
         for relative, item in known.items():
             if is_test_file(relative):
@@ -565,6 +592,7 @@ def _cosine(one: Sequence[float], other: Sequence[float]) -> float:
     return sum(a * b for a, b in zip(one, other)) / size if size else 0.0
 
 
+@functools.lru_cache(maxsize=65536)  # Asked once for each name a file uses, when the map is ranked.
 def _family(relative: str) -> str:
     """Files whose names can refer to each other: JavaScript and TypeScript are one family."""
     suffix = PurePosixPath(relative).suffix
@@ -573,6 +601,7 @@ def _family(relative: str) -> str:
     )
 
 
+@functools.lru_cache(maxsize=65536)
 def _weight(name: str) -> float:
     """A long name in parts (read_config, CodeMap) means one thing; a plain word (place) may not."""
     if len(name) >= 8 and ("_" in name or NAME_PARTS.search(name)):
